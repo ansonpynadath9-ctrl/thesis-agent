@@ -56,6 +56,10 @@ MODEL_SONNET = "claude-sonnet-4-6"
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
+NOTION_TOKEN = os.environ.get("NOTION_TOKEN", "")
+NOTION_LITERATURE_DB = "c385b7befc8f49a1b24134ee855432cd"
+NOTION_DAILY_LOG_DB = "df4f00ba0b9f470d9ae041446448b707"
+
 PROXY = os.environ.get("HTTPS_PROXY", "")
 
 SCRIPT_DIR = Path(__file__).parent
@@ -194,6 +198,96 @@ def get_telegram_updates(offset=None):
     except (urllib.error.URLError, urllib.error.HTTPError) as e:
         print(f"Telegram getUpdates failed: {e}")
     return []
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  NOTION                                                           ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def notion_api(endpoint, payload):
+    """Call the Notion API. Returns response dict or None on failure."""
+    if not NOTION_TOKEN:
+        return None
+
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://api.notion.com/v1/{endpoint}",
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {NOTION_TOKEN}",
+            "Notion-Version": "2022-06-28",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")
+        print(f"  Notion API error {e.code}: {body[:200]}")
+        return None
+    except urllib.error.URLError as e:
+        print(f"  Notion connection error: {e}")
+        return None
+
+
+def notion_push_paper(paper):
+    """Push a paper to the Notion Literature Scout database."""
+    if not NOTION_TOKEN:
+        return
+
+    properties = {
+        "Title": {"title": [{"text": {"content": paper.get("title", "")[:2000]}}]},
+        "Authors": {"rich_text": [{"text": {"content": paper.get("authors", "")[:2000]}}]},
+        "Status": {"select": {"name": "Unread"}},
+        "Added By Agent": {"checkbox": True},
+    }
+
+    if paper.get("year"):
+        properties["Year"] = {"number": paper["year"]}
+
+    if paper.get("url"):
+        properties["URL"] = {"url": paper["url"]}
+
+    if paper.get("abstract"):
+        properties["Abstract Summary"] = {
+            "rich_text": [{"text": {"content": paper["abstract"][:2000]}}]
+        }
+
+    result = notion_api("pages", {
+        "parent": {"database_id": NOTION_LITERATURE_DB},
+        "properties": properties,
+    })
+
+    if result:
+        print(f"  -> Notion: added '{paper.get('title', '')[:50]}...'")
+    return result
+
+
+def notion_push_daily_log(update_text, phase, days_left):
+    """Push a daily log entry to the Notion Daily Thesis Log database."""
+    if not NOTION_TOKEN:
+        return
+
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    properties = {
+        "Date": {"title": [{"text": {"content": today}}]},
+        "Log Date": {"date": {"start": today}},
+        "Phase": {"select": {"name": phase}},
+        "Days Left": {"number": days_left},
+        "Focus Areas": {"rich_text": [{"text": {"content": update_text[:2000]}}]},
+    }
+
+    result = notion_api("pages", {
+        "parent": {"database_id": NOTION_DAILY_LOG_DB},
+        "properties": properties,
+    })
+
+    if result:
+        print(f"  -> Notion: logged '{today}'")
+    return result
 
 
 # ╔══════════════════════════════════════════════════════════════════╗
@@ -561,6 +655,18 @@ Be brief — this is an evening check-in, not a full briefing."""
     send_telegram(reply)
     log_entry(f"[UPDATE] {update_text}\n[REFLECTION] {reflection}")
 
+    phase_map = {
+        "pre-registration": "Pre-Registration",
+        "early-writing": "Phase 1: Foundation",
+        "deep-writing": "Phase 3: Implementation",
+        "crunch": "Phase 5: Polish",
+    }
+    notion_push_daily_log(
+        update_text,
+        phase_map.get(deadline["phase"], "Pre-Registration"),
+        deadline["days_remaining"],
+    )
+
 
 def cmd_status(args):
     state = load_state()
@@ -756,6 +862,7 @@ Only recommend papers from the search results provided. Do NOT invent or halluci
             })
             existing_ids.add(paper_id)
             added_count += 1
+            notion_push_paper(p)
 
     if added_count > 0:
         save_bibliography(bib)
@@ -1190,6 +1297,19 @@ Be brief and encouraging."""
     print(reply)
     send_telegram(reply)
     log_entry(f"[TELEGRAM UPDATE] {combined_text}\n[REFLECTION] {reflection}")
+
+    deadline = get_deadline_info(state)
+    phase_map = {
+        "pre-registration": "Pre-Registration",
+        "early-writing": "Phase 1: Foundation",
+        "deep-writing": "Phase 3: Implementation",
+        "crunch": "Phase 5: Polish",
+    }
+    notion_push_daily_log(
+        combined_text,
+        phase_map.get(deadline["phase"], "Pre-Registration"),
+        deadline["days_remaining"],
+    )
 
 
 # ╔══════════════════════════════════════════════════════════════════╗
