@@ -28,13 +28,20 @@ Author: Anson
 
 import urllib.request
 import urllib.error
+import urllib.parse
 import json
 import sys
 import os
 import ssl
 import argparse
+import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path
+
+if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
 # ╔══════════════════════════════════════════════════════════════════╗
@@ -161,6 +168,122 @@ def send_telegram(message):
                     urllib.request.urlopen(req_plain, timeout=30)
         except urllib.error.URLError as e:
             print(f"Telegram Error: {e}")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  WEB SEARCH — Real academic paper search                         ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def search_semantic_scholar(query, limit=10):
+    """Search Semantic Scholar API for real papers. Free, no API key needed."""
+    params = urllib.parse.urlencode({
+        "query": query,
+        "limit": limit,
+        "fields": "title,abstract,authors,year,venue,citationCount,url,externalIds",
+    })
+    url = f"https://api.semanticscholar.org/graph/v1/paper/search?{params}"
+
+    for attempt in range(3):
+        req = urllib.request.Request(url, headers={"User-Agent": "Arbiter-Thesis-Agent/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                papers = []
+                for p in data.get("data", []):
+                    authors_list = [a.get("name", "") for a in p.get("authors", [])]
+                    doi = (p.get("externalIds") or {}).get("DOI", "")
+                    papers.append({
+                        "title": p.get("title", ""),
+                        "authors": ", ".join(authors_list[:4]) + (" et al." if len(authors_list) > 4 else ""),
+                        "year": p.get("year"),
+                        "venue": p.get("venue", ""),
+                        "abstract": (p.get("abstract") or "")[:500],
+                        "citations": p.get("citationCount", 0),
+                        "url": p.get("url", ""),
+                        "doi": doi,
+                        "source": "Semantic Scholar",
+                    })
+                return papers
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < 2:
+                wait = 3 * (attempt + 1)
+                print(f"    Rate limited, retrying in {wait}s...")
+                time.sleep(wait)
+                continue
+            print(f"  Semantic Scholar search failed: {e}")
+            return []
+        except urllib.error.URLError as e:
+            print(f"  Semantic Scholar search failed: {e}")
+            return []
+    return []
+
+
+def search_arxiv(query, limit=5):
+    """Search arXiv API for preprints. Free, no API key needed."""
+    params = urllib.parse.urlencode({
+        "search_query": f"all:{query}",
+        "start": 0,
+        "max_results": limit,
+        "sortBy": "relevance",
+        "sortOrder": "descending",
+    })
+    url = f"http://export.arxiv.org/api/query?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Arbiter-Thesis-Agent/1.0"})
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            xml_data = resp.read().decode("utf-8")
+            root = ET.fromstring(xml_data)
+            ns = {"atom": "http://www.w3.org/2005/Atom"}
+            papers = []
+            for entry in root.findall("atom:entry", ns):
+                title = entry.find("atom:title", ns)
+                summary = entry.find("atom:summary", ns)
+                published = entry.find("atom:published", ns)
+                link = entry.find("atom:id", ns)
+                authors = entry.findall("atom:author/atom:name", ns)
+                author_names = [a.text for a in authors[:4]]
+                year = None
+                if published is not None and published.text:
+                    year = int(published.text[:4])
+                papers.append({
+                    "title": title.text.strip().replace("\n", " ") if title is not None else "",
+                    "authors": ", ".join(author_names) + (" et al." if len(authors) > 4 else ""),
+                    "year": year,
+                    "venue": "arXiv",
+                    "abstract": (summary.text.strip().replace("\n", " ")[:500]) if summary is not None else "",
+                    "citations": None,
+                    "url": link.text if link is not None else "",
+                    "doi": "",
+                    "source": "arXiv",
+                })
+            return papers
+    except (urllib.error.URLError, urllib.error.HTTPError, ET.ParseError) as e:
+        print(f"arXiv search failed: {e}")
+        return []
+
+
+def search_papers(query, limit=10):
+    """Search both Semantic Scholar and arXiv, merge and deduplicate."""
+    print(f"  Searching Semantic Scholar...")
+    ss_papers = search_semantic_scholar(query, limit=limit)
+    print(f"    Found {len(ss_papers)} papers")
+
+    print(f"  Searching arXiv...")
+    arxiv_papers = search_arxiv(query, limit=5)
+    print(f"    Found {len(arxiv_papers)} papers")
+
+    all_papers = ss_papers + arxiv_papers
+
+    seen_titles = set()
+    unique = []
+    for p in all_papers:
+        normalized = p["title"].lower().strip()
+        if normalized not in seen_titles:
+            seen_titles.add(normalized)
+            unique.append(p)
+
+    return unique
 
 
 # ╔══════════════════════════════════════════════════════════════════╗
@@ -534,33 +657,93 @@ def cmd_research(args):
     topic = " ".join(args.topic)
     status = read_status()
 
+    print(f"Searching the internet for: {topic}...")
+    papers = search_papers(topic, limit=10)
+
+    if not papers:
+        print("No papers found online. Falling back to LLM suggestions.")
+        papers_context = "[No results from web search — generate suggestions from your knowledge.]"
+    else:
+        print(f"\nFound {len(papers)} papers. Analyzing relevance...\n")
+        papers_context = "REAL PAPERS FOUND ONLINE:\n\n"
+        for i, p in enumerate(papers, 1):
+            papers_context += f"--- Paper {i} ---\n"
+            papers_context += f"Title: {p['title']}\n"
+            papers_context += f"Authors: {p['authors']}\n"
+            papers_context += f"Year: {p['year']}\n"
+            papers_context += f"Venue: {p['venue']}\n"
+            if p['citations'] is not None:
+                papers_context += f"Citations: {p['citations']}\n"
+            papers_context += f"URL: {p['url']}\n"
+            if p['abstract']:
+                papers_context += f"Abstract: {p['abstract']}\n"
+            papers_context += "\n"
+
     system_prompt = """You are Arbiter, a research assistant for a Master's thesis on:
 "Design and Prototype-Based Evaluation of an Agnostic Data Layer for Industrial Metaverse Applications"
 
 The core argument: configuration-driven onboarding rather than pipeline modification.
-
 Technology stack: NVIDIA Isaac Sim / Omniverse, Azure ADX/Synapse/ADLS/ADF, KQL, PySpark, OpenUSD.
 
-When researching a topic:
-1. Suggest 5 specific papers or research directions with full citation details
-2. For each, explain WHY it's relevant to this specific thesis
-3. Provide specific search queries for IEEE Xplore, ACM DL, Google Scholar
-4. Identify which thesis chapter each finding would support
-5. Flag any counter-arguments or alternative approaches
+You have been given REAL papers found from Semantic Scholar and arXiv.
+Your job is to:
+1. Pick the TOP 5 most relevant papers for this specific thesis
+2. For each, explain in 2-3 sentences WHY it's relevant and which thesis chapter it supports
+3. Rate each: HIGH / MEDIUM / LOW relevance
+4. Include the URL so the student can read it
+5. At the end, suggest 2-3 additional search queries that might find even more relevant papers
 
-Use real conference names (IEEEVR, ISMAR, IoTDI, SII, etc.) and journals."""
+Only recommend papers from the search results provided. Do NOT invent or hallucinate papers."""
 
-    user_message = f"Research topic: {topic}\n\nThesis context:\n{status}"
+    user_message = f"Research topic: {topic}\n\n{papers_context}\n\nThesis context:\n{status}"
 
-    print(f"Researching: {topic}...")
-    result = call_claude(system_prompt, user_message, max_tokens=2000)
+    result = call_claude(system_prompt, user_message, model=MODEL_SONNET, max_tokens=2500)
 
-    header = f"RESEARCH: {topic}\n\n"
-    full_message = header + result
+    # Auto-add found papers to bibliography as "to-read"
+    bib = load_bibliography()
+    existing_titles = {p["title"].lower() for p in bib.get("papers", [])}
+    added_count = 0
+    for p in papers:
+        if p["title"].lower() not in existing_titles:
+            key_base = p["authors"].split(",")[0].strip().split()[-1].lower() if p["authors"] else "unknown"
+            paper_id = f"{key_base}{p['year'] or ''}"
+            existing_ids = {pp["id"] for pp in bib["papers"]}
+            counter = 0
+            original_id = paper_id
+            while paper_id in existing_ids:
+                counter += 1
+                paper_id = f"{original_id}{chr(96 + counter)}"
+
+            bib["papers"].append({
+                "id": paper_id,
+                "title": p["title"],
+                "authors": p["authors"],
+                "year": p["year"],
+                "venue": p["venue"],
+                "bibtex": "",
+                "status": "to-read",
+                "relevance": "",
+                "notes": f"Found via search: '{topic}'",
+                "url": p["url"],
+                "doi": p.get("doi", ""),
+                "added": datetime.now().strftime("%Y-%m-%d"),
+            })
+            existing_ids.add(paper_id)
+            added_count += 1
+
+    if added_count > 0:
+        save_bibliography(bib)
+        state = load_state()
+        state["work_stats"]["papers_tracked"] = len(bib["papers"])
+        save_state(state)
+
+    header = f"RESEARCH: {topic}\n(Searched Semantic Scholar + arXiv)\n\n"
+    footer = f"\n\n---\n{added_count} new papers added to bibliography (status: to-read)\nTotal papers tracked: {len(bib['papers'])}"
+    full_message = header + result + footer
 
     print(full_message)
     send_telegram(full_message)
-    log_entry(f"[RESEARCH] {topic}\n{result}")
+    log_entry(f"[RESEARCH] {topic}\n{result}\n{footer}")
 
 
 def cmd_bibtex(args):
@@ -681,33 +864,38 @@ Write in academic English, third person."""
 
 def cmd_related(args):
     paper_title = " ".join(args.title)
-    status = read_status()
     bib = load_bibliography()
 
-    existing = ""
-    if bib.get("papers"):
-        existing = "\nAlready in bibliography:\n"
-        for p in bib["papers"]:
-            existing += f"  - {p['title']} ({p['year']})\n"
+    print(f"Searching for papers related to: {paper_title}...")
+    papers = search_papers(paper_title, limit=10)
 
-    system_prompt = f"""You are Arbiter, a research assistant for a Master's thesis on:
+    existing_titles = {p["title"].lower() for p in bib.get("papers", [])}
+    papers = [p for p in papers if p["title"].lower() not in existing_titles]
+
+    if not papers:
+        print("No new related papers found online.")
+        return
+
+    papers_context = "REAL PAPERS FOUND ONLINE:\n\n"
+    for i, p in enumerate(papers, 1):
+        papers_context += f"{i}. {p['title']} ({p['authors']}, {p['year']})\n"
+        papers_context += f"   Venue: {p['venue']} | URL: {p['url']}\n"
+        if p['abstract']:
+            papers_context += f"   Abstract: {p['abstract'][:300]}\n"
+        papers_context += "\n"
+
+    system_prompt = """You are Arbiter. The student searched for papers related to a specific paper.
+Analyze the search results and pick the TOP 5 most relevant for a thesis on:
 "Design and Prototype-Based Evaluation of an Agnostic Data Layer for Industrial Metaverse Applications"
 
-Given a paper title, suggest 5 related papers that:
-1. Build on or are cited by this paper
-2. Cover similar topics from different angles
-3. Are relevant to the thesis argument (config-driven data onboarding)
+For each, give: title, why it's relevant (2 sentences), and the URL.
+Only use papers from the provided search results."""
 
-For each suggestion, provide: title, likely authors, year, venue, and a one-line reason for relevance.
-Avoid duplicating papers already in the bibliography.
-{existing}"""
+    user_message = f"Related to: {paper_title}\n\n{papers_context}"
 
-    user_message = f"Find papers related to: {paper_title}"
-
-    print(f"Finding papers related to: {paper_title}...")
     result = call_claude(system_prompt, user_message, max_tokens=1500)
 
-    output = f"RELATED TO: {paper_title}\n\n{result}"
+    output = f"RELATED TO: {paper_title}\n(Searched Semantic Scholar + arXiv)\n\n{result}"
     print(output)
     send_telegram(output)
     log_entry(f"[RELATED] {paper_title}\n{result}")
