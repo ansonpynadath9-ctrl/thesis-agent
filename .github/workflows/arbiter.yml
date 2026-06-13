@@ -1,0 +1,66 @@
+name: Arbiter Thesis Agent
+
+on:
+  schedule:
+    # 08:30 CEST (UTC+2) = 06:30 UTC
+    - cron: '30 6 * * *'
+    # 15:30 CEST (UTC+2) = 13:30 UTC
+    - cron: '30 13 * * *'
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'Arbiter command to run'
+        required: false
+        default: 'briefing'
+        type: choice
+        options:
+          - briefing
+          - remind
+          - status
+          - weekly
+
+jobs:
+  run-arbiter:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Determine command
+        id: cmd
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "command=${{ github.event.inputs.command }}" >> $GITHUB_OUTPUT
+          else
+            HOUR=$(TZ='Europe/Berlin' date +%H)
+            if [ "$HOUR" -lt 12 ]; then
+              echo "command=briefing" >> $GITHUB_OUTPUT
+            else
+              echo "command=remind" >> $GITHUB_OUTPUT
+            fi
+          fi
+
+      - name: Run Arbiter
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python arbiter.py ${{ steps.cmd.outputs.command }}
+
+      - name: Commit state changes
+        run: |
+          git config user.name "Arbiter Bot"
+          git config user.email "arbiter@thesis-agent"
+          git add data/thesis_state.json data/bibliography.json thesis_status.md
+          if git diff --cached --quiet; then
+            echo "No state changes to commit"
+          else
+            git commit -m "arbiter: auto-update state (${{ steps.cmd.outputs.command }})"
+            git push
+          fi

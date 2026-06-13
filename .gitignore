@@ -1,0 +1,17 @@
+# Logs (generated locally, not needed in CI)
+log/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Old planner log
+thesis_log.txt

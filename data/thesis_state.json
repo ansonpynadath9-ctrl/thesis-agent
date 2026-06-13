@@ -1,0 +1,50 @@
+{
+  "thesis": {
+    "title": "Design and Prototype-Based Evaluation of an Agnostic Data Layer for Industrial Metaverse Applications: Integration and Harmonization of Heterogeneous Industrial Data Sources",
+    "university": "Hochschule Emden/Leer",
+    "program": "Master's in Industrial Informatics",
+    "internship": "Schaeffler, Digitalization department",
+    "registration_date": "2026-07-15",
+    "duration_weeks": 20,
+    "core_argument": "Configuration-driven onboarding rather than pipeline modification"
+  },
+  "milestones": [
+    {
+      "name": "Thesis registration",
+      "date": "2026-07-15",
+      "done": false
+    },
+    {
+      "name": "Related work search complete",
+      "date": "2026-07-31",
+      "done": false
+    },
+    {
+      "name": "Evaluation criteria defined",
+      "date": "2026-08-01",
+      "done": false
+    },
+    {
+      "name": "First draft complete",
+      "date": "2026-10-15",
+      "done": false
+    },
+    {
+      "name": "Professor review",
+      "date": "2026-10-22",
+      "done": false
+    },
+    {
+      "name": "Final submission",
+      "date": "2026-11-03",
+      "done": false
+    }
+  ],
+  "work_stats": {
+    "total_updates": 0,
+    "streak_days": 0,
+    "last_update_date": null,
+    "papers_tracked": 0,
+    "papers_read": 0
+  }
+}
