@@ -170,6 +170,32 @@ def send_telegram(message):
             print(f"Telegram Error: {e}")
 
 
+def get_telegram_updates(offset=None):
+    """Fetch new messages sent to the Telegram bot since the given offset."""
+    if not TELEGRAM_TOKEN:
+        return []
+
+    params = {"timeout": 0}
+    if offset is not None:
+        params["offset"] = offset
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates"
+    payload = json.dumps(params).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=payload,
+        headers={"Content-Type": "application/json"},
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                return data.get("result", [])
+    except (urllib.error.URLError, urllib.error.HTTPError) as e:
+        print(f"Telegram getUpdates failed: {e}")
+    return []
+
+
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║  WEB SEARCH — Real academic paper search                         ║
 # ╚══════════════════════════════════════════════════════════════════╝
@@ -1066,6 +1092,107 @@ Keep it professional but concise — fits on one page."""
 
 
 # ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — TELEGRAM INBOX                                       ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_check_telegram(args):
+    """Check Telegram for new messages and process them as updates."""
+    state = load_state()
+    last_offset = state.get("telegram_offset")
+
+    updates = get_telegram_updates(offset=last_offset)
+
+    if not updates:
+        print("No new Telegram messages.")
+        return
+
+    messages = []
+    new_offset = last_offset
+
+    for update in updates:
+        update_id = update.get("update_id", 0)
+        msg = update.get("message", {})
+        chat_id = str(msg.get("chat", {}).get("id", ""))
+        text = msg.get("text", "")
+
+        # Only process messages from the configured chat
+        if chat_id != TELEGRAM_CHAT_ID:
+            new_offset = update_id + 1
+            continue
+
+        # Skip bot commands that aren't updates
+        if text.startswith("/"):
+            new_offset = update_id + 1
+            continue
+
+        if text.strip():
+            messages.append(text.strip())
+
+        new_offset = update_id + 1
+
+    # Save new offset so we don't reprocess these messages
+    state["telegram_offset"] = new_offset
+    save_state(state)
+
+    if not messages:
+        print("No update messages found (only commands or other chats).")
+        return
+
+    # Combine all messages into one update
+    combined = "\n- ".join(messages)
+    if len(messages) > 1:
+        combined_text = f"Multiple updates:\n- {combined}"
+    else:
+        combined_text = messages[0]
+
+    print(f"Processing {len(messages)} message(s) from Telegram...")
+    print(f"Content: {combined_text}\n")
+
+    # Process as a regular update
+    today = datetime.now().strftime("%Y-%m-%d")
+    timestamp = datetime.now().strftime("%H:%M")
+
+    stats = state.get("work_stats", {})
+    stats["total_updates"] = stats.get("total_updates", 0) + 1
+
+    last_date = stats.get("last_update_date")
+    if last_date == today:
+        pass
+    elif last_date:
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        if last_date == yesterday:
+            stats["streak_days"] = stats.get("streak_days", 0) + 1
+        else:
+            stats["streak_days"] = 1
+    else:
+        stats["streak_days"] = 1
+
+    stats["last_update_date"] = today
+    state["work_stats"] = stats
+    save_state(state)
+
+    # Append to thesis_status.md
+    entry = f"\n### {today}\n- [{timestamp}] {combined_text}\n"
+    with open(STATUS_FILE, "a", encoding="utf-8") as f:
+        f.write(entry)
+
+    # Get Claude's reflection
+    deadline = get_deadline_info(state)
+    system_prompt = """You are Arbiter, a thesis advisor. The student sent you their progress update via Telegram.
+Give a 2-3 sentence response: acknowledge what was done, and suggest what to prioritize next.
+Be brief and encouraging."""
+
+    user_message = f"Today I did: {combined_text}\n\nDeadline: {deadline['phase_label']} | {deadline['urgency']}\nStreak: {stats['streak_days']} days"
+
+    reflection = call_claude(system_prompt, user_message, max_tokens=300)
+
+    reply = f"Got your update!\n\n{combined_text}\n\nStreak: {stats['streak_days']} days | Updates: {stats['total_updates']}\n\n{reflection}"
+    print(reply)
+    send_telegram(reply)
+    log_entry(f"[TELEGRAM UPDATE] {combined_text}\n[REFLECTION] {reflection}")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
 # ║  CLI PARSER                                                      ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
@@ -1115,6 +1242,9 @@ def build_parser():
     sub.add_parser("remind", help="Send Telegram reminder of upcoming deadlines")
     sub.add_parser("meeting", help="Generate advisor meeting prep")
 
+    # Telegram inbox
+    sub.add_parser("check-telegram", help="Check Telegram for messages and process as updates")
+
     sub.add_parser("help", help="Show help")
 
     return parser
@@ -1148,6 +1278,7 @@ def main():
         "milestones": cmd_milestones,
         "remind": cmd_remind,
         "meeting": cmd_meeting,
+        "check-telegram": cmd_check_telegram,
         "help": lambda a: parser.print_help(),
     }
 

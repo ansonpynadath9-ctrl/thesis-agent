@@ -2,10 +2,12 @@ name: Arbiter Thesis Agent
 
 on:
   schedule:
-    # 08:30 CEST (UTC+2) = 06:30 UTC
+    # 08:30 CEST (UTC+2) = 06:30 UTC — Morning briefing
     - cron: '30 6 * * *'
-    # 15:30 CEST (UTC+2) = 13:30 UTC
+    # 15:30 CEST (UTC+2) = 13:30 UTC — Afternoon reminder
     - cron: '30 13 * * *'
+    # 18:30 CEST (UTC+2) = 16:30 UTC — Check Telegram for updates
+    - cron: '30 16 * * *'
   workflow_dispatch:
     inputs:
       command:
@@ -16,8 +18,10 @@ on:
         options:
           - briefing
           - remind
+          - check-telegram
           - status
           - weekly
+          - research
 
 jobs:
   run-arbiter:
@@ -41,8 +45,10 @@ jobs:
             HOUR=$(TZ='Europe/Berlin' date +%H)
             if [ "$HOUR" -lt 12 ]; then
               echo "command=briefing" >> $GITHUB_OUTPUT
-            else
+            elif [ "$HOUR" -lt 16 ]; then
               echo "command=remind" >> $GITHUB_OUTPUT
+            else
+              echo "command=check-telegram" >> $GITHUB_OUTPUT
             fi
           fi
 
