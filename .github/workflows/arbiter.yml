@@ -32,6 +32,9 @@ on:
           - sync
           - costs
 
+permissions:
+  contents: write
+
 jobs:
   run-arbiter:
     runs-on: ubuntu-latest
