@@ -1,4 +1,4 @@
-name: Arbiter Thesis Agent
+name: Arbiter Thesis Agent v2
 
 on:
   schedule:
@@ -6,8 +6,12 @@ on:
     - cron: '30 6 * * *'
     # 15:30 CEST (UTC+2) = 13:30 UTC — Afternoon reminder
     - cron: '30 13 * * *'
-    # 18:30 CEST (UTC+2) = 16:30 UTC — Check Telegram for updates
+    # 18:30 CEST (UTC+2) = 16:30 UTC — Check Telegram for updates/commands
     - cron: '30 16 * * *'
+    # Sunday 10:00 CEST = 08:00 UTC — Research watchlist auto-search
+    - cron: '0 8 * * 0'
+    # Sunday 18:00 CEST = 16:00 UTC — Weekly digest
+    - cron: '0 16 * * 0'
   workflow_dispatch:
     inputs:
       command:
@@ -21,7 +25,12 @@ on:
           - check-telegram
           - status
           - weekly
-          - research
+          - research gaps
+          - watch run
+          - digest
+          - burndown
+          - sync
+          - costs
 
 jobs:
   run-arbiter:
@@ -42,14 +51,15 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "command=${{ github.event.inputs.command }}" >> $GITHUB_OUTPUT
           else
-            HOUR=$(TZ='Europe/Berlin' date +%H)
-            if [ "$HOUR" -lt 12 ]; then
-              echo "command=briefing" >> $GITHUB_OUTPUT
-            elif [ "$HOUR" -lt 16 ]; then
-              echo "command=remind" >> $GITHUB_OUTPUT
-            else
-              echo "command=check-telegram" >> $GITHUB_OUTPUT
-            fi
+            CRON="${{ github.event.schedule }}"
+            case "$CRON" in
+              "30 6 * * *")   echo "command=briefing" >> $GITHUB_OUTPUT ;;
+              "30 13 * * *")  echo "command=remind" >> $GITHUB_OUTPUT ;;
+              "30 16 * * *")  echo "command=check-telegram" >> $GITHUB_OUTPUT ;;
+              "0 8 * * 0")   echo "command=watch run" >> $GITHUB_OUTPUT ;;
+              "0 16 * * 0")  echo "command=digest" >> $GITHUB_OUTPUT ;;
+              *)              echo "command=briefing" >> $GITHUB_OUTPUT ;;
+            esac
           fi
 
       - name: Run Arbiter

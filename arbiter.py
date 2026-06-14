@@ -1,6 +1,6 @@
 """
-Arbiter — Thesis Agent
-======================
+Arbiter — Thesis Agent v2
+=========================
 An AI-powered thesis assistant for work tracking, literature finding,
 and deadline management. Zero pip installs — stdlib only.
 
@@ -12,6 +12,7 @@ Usage:
     python arbiter.py log                          Show recent log entries
 
     python arbiter.py research "topic"             Research suggestions
+    python arbiter.py research gaps                Literature gap analysis
     python arbiter.py bibtex "Title" "Authors" Year "Venue"
     python arbiter.py papers                       List bibliography
     python arbiter.py summarize "abstract text"    Summarize for thesis
@@ -22,6 +23,21 @@ Usage:
     python arbiter.py milestone done "name"
     python arbiter.py remind                       Telegram deadline reminder
     python arbiter.py meeting                      Advisor meeting prep
+    python arbiter.py meeting log "action" "YYYY-MM-DD"
+    python arbiter.py meeting actions              Show open action items
+    python arbiter.py meeting done "action text"   Complete an action item
+
+    python arbiter.py chapter list                 Show chapter progress
+    python arbiter.py chapter set "name" 35        Set chapter completion %
+    python arbiter.py burndown                     Pace analysis & risk alerts
+    python arbiter.py digest                       Weekly digest report
+    python arbiter.py costs                        API cost breakdown
+    python arbiter.py sync                         Notion bidirectional sync
+
+    python arbiter.py watch list                   Show research watchlist
+    python arbiter.py watch add "topic"            Add topic to watchlist
+    python arbiter.py watch remove "topic"         Remove from watchlist
+    python arbiter.py watch run                    Run all watched searches
 
 Author: Anson
 """
@@ -35,6 +51,7 @@ import os
 import ssl
 import argparse
 import time
+import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -410,6 +427,16 @@ def search_papers(query, limit=10):
 # ║  STATE & DATA                                                    ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
+DEFAULT_CHAPTERS = {
+    "Introduction": {"target_words": 3000, "completion": 0, "last_updated": None},
+    "Related Work": {"target_words": 8000, "completion": 0, "last_updated": None},
+    "Methodology": {"target_words": 4000, "completion": 0, "last_updated": None},
+    "Implementation": {"target_words": 6000, "completion": 0, "last_updated": None},
+    "Evaluation": {"target_words": 5000, "completion": 0, "last_updated": None},
+    "Conclusion": {"target_words": 2000, "completion": 0, "last_updated": None},
+}
+
+
 def load_state():
     if not STATE_FILE.exists():
         return {
@@ -418,13 +445,34 @@ def load_state():
             "work_stats": {
                 "total_updates": 0,
                 "streak_days": 0,
+                "best_streak": 0,
+                "streak_breaks": 0,
                 "last_update_date": None,
                 "papers_tracked": 0,
                 "papers_read": 0,
             },
+            "chapters": dict(DEFAULT_CHAPTERS),
+            "advisor_actions": [],
+            "research_monitor": {"topics": [], "seen_ids": [], "last_run": None},
+            "cost_log": {
+                "total_input_tokens": 0, "total_output_tokens": 0,
+                "by_model": {}, "estimated_cost_usd": 0.0,
+            },
         }
     with open(STATE_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+        state = json.load(f)
+    # Ensure new v2 fields exist in older state files
+    state.setdefault("chapters", dict(DEFAULT_CHAPTERS))
+    stats = state.setdefault("work_stats", {})
+    stats.setdefault("best_streak", 0)
+    stats.setdefault("streak_breaks", 0)
+    state.setdefault("advisor_actions", [])
+    state.setdefault("research_monitor", {"topics": [], "seen_ids": [], "last_run": None})
+    state.setdefault("cost_log", {
+        "total_input_tokens": 0, "total_output_tokens": 0,
+        "by_model": {}, "estimated_cost_usd": 0.0,
+    })
+    return state
 
 
 def save_state(state):
@@ -465,10 +513,34 @@ def log_entry(entry):
 
 _cost_this_session = {"input_tokens": 0, "output_tokens": 0, "calls": 0}
 
+PRICING_PER_MTOK = {
+    MODEL_HAIKU: {"input": 0.80, "output": 4.00},
+    MODEL_SONNET: {"input": 3.00, "output": 15.00},
+}
+
 def log_cost(model, tokens_in, tokens_out):
     _cost_this_session["input_tokens"] += tokens_in
     _cost_this_session["output_tokens"] += tokens_out
     _cost_this_session["calls"] += 1
+
+    state = load_state()
+    cost_log = state.setdefault("cost_log", {
+        "total_input_tokens": 0, "total_output_tokens": 0,
+        "by_model": {}, "estimated_cost_usd": 0.0,
+    })
+    cost_log["total_input_tokens"] += tokens_in
+    cost_log["total_output_tokens"] += tokens_out
+    model_entry = cost_log["by_model"].setdefault(model, {"input": 0, "output": 0})
+    model_entry["input"] += tokens_in
+    model_entry["output"] += tokens_out
+
+    total_cost = 0.0
+    for m, toks in cost_log["by_model"].items():
+        pricing = PRICING_PER_MTOK.get(m, {"input": 3.0, "output": 15.0})
+        total_cost += (toks["input"] / 1_000_000) * pricing["input"]
+        total_cost += (toks["output"] / 1_000_000) * pricing["output"]
+    cost_log["estimated_cost_usd"] = round(total_cost, 4)
+    save_state(state)
 
 
 # ╔══════════════════════════════════════════════════════════════════╗
@@ -571,6 +643,27 @@ def cmd_briefing(args):
         "crunch": "Focus on: finishing everything. Revision, conclusion, abstract. No new features or explorations.",
     }
 
+    # Chapter progress context
+    chapters = state.get("chapters", {})
+    chapter_text = ""
+    if chapters:
+        least_done = min(chapters.items(), key=lambda x: x[1].get("completion", 0))
+        chapter_text = "\nCHAPTER PROGRESS:\n"
+        for name, ch in chapters.items():
+            chapter_text += f"  - {name}: {ch.get('completion', 0)}%\n"
+        chapter_text += f"  PRIORITY: {least_done[0]} ({least_done[1].get('completion', 0)}% — least progress)\n"
+
+    # Advisor action items
+    actions = [a for a in state.get("advisor_actions", []) if not a.get("done")]
+    action_text = ""
+    if actions:
+        action_text = "\nOPEN ADVISOR ACTIONS:\n"
+        for a in actions:
+            days_left = (datetime.strptime(a["deadline"], "%Y-%m-%d") - datetime.now()).days
+            action_text += f"  - {a['action']} (due: {a['deadline']}, {days_left}d left)\n"
+
+    streak_msg = get_streak_message(stats)
+
     system_prompt = f"""You are Arbiter, Anson's thesis planning agent. Be direct, specific, and actionable.
 
 DEADLINE INFO:
@@ -579,10 +672,10 @@ DEADLINE INFO:
 - Days remaining: {deadline['days_remaining']}
 - Weeks remaining: {deadline['weeks_remaining']}
 - Urgency: {deadline['urgency']}
-{milestone_text}
+{milestone_text}{chapter_text}{action_text}
 WORK STATS:
 - Total progress updates: {stats.get('total_updates', 0)}
-- Current streak: {stats.get('streak_days', 0)} days
+- Streak: {streak_msg}
 - Papers tracked: {stats.get('papers_tracked', 0)} | Read: {stats.get('papers_read', 0)}
 
 PHASE GUIDANCE: {phase_guidance.get(deadline['phase'], '')}
@@ -590,6 +683,7 @@ PHASE GUIDANCE: {phase_guidance.get(deadline['phase'], '')}
 RULES:
 - Give EXACTLY 3 specific tasks for today with time estimates
 - Each task must reference actual components (not generic "work on thesis")
+- If advisor actions are open, include at least one in today's tasks
 - Include 1 thing NOT to waste time on today
 - Suggest 1 specific research direction to explore
 - If milestones are approaching, mention them prominently
@@ -610,6 +704,49 @@ RULES:
     print("\nBriefing sent.")
 
 
+def update_streak(stats, today):
+    """Update streak tracking with gamification (best_streak, streak_breaks)."""
+    last_date = stats.get("last_update_date")
+    if last_date == today:
+        return
+    elif last_date:
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        if last_date == yesterday:
+            stats["streak_days"] = stats.get("streak_days", 0) + 1
+        else:
+            old_streak = stats.get("streak_days", 0)
+            if old_streak > 0:
+                stats["streak_breaks"] = stats.get("streak_breaks", 0) + 1
+            stats["streak_days"] = 1
+    else:
+        stats["streak_days"] = 1
+
+    if stats["streak_days"] > stats.get("best_streak", 0):
+        stats["best_streak"] = stats["streak_days"]
+    stats["last_update_date"] = today
+
+
+def get_streak_message(stats):
+    """Generate motivational streak message."""
+    streak = stats.get("streak_days", 0)
+    best = stats.get("best_streak", 0)
+    breaks = stats.get("streak_breaks", 0)
+
+    milestones = [30, 21, 14, 7]
+    for m in milestones:
+        if streak == m:
+            return f"Day {streak} streak! Personal best: {best}. You're on fire!"
+
+    if streak > 1 and streak == best:
+        return f"NEW PERSONAL BEST: {streak} days! Keep it going!"
+    elif streak > 1:
+        return f"Day {streak} of your streak (best: {best}). Keep it going!"
+    elif breaks > 0 and best > 0:
+        return f"Day 1 — rebuilding! Your best was {best} days. Let's beat it."
+    else:
+        return f"Day 1 — streak started! Build momentum."
+
+
 def cmd_update(args):
     update_text = " ".join(args.text)
     state = load_state()
@@ -618,20 +755,8 @@ def cmd_update(args):
 
     stats = state.get("work_stats", {})
     stats["total_updates"] = stats.get("total_updates", 0) + 1
+    update_streak(stats, today)
 
-    last_date = stats.get("last_update_date")
-    if last_date == today:
-        pass
-    elif last_date:
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        if last_date == yesterday:
-            stats["streak_days"] = stats.get("streak_days", 0) + 1
-        else:
-            stats["streak_days"] = 1
-    else:
-        stats["streak_days"] = 1
-
-    stats["last_update_date"] = today
     state["work_stats"] = stats
     save_state(state)
 
@@ -650,7 +775,8 @@ Be brief — this is an evening check-in, not a full briefing."""
 
     reflection = call_claude(system_prompt, user_message, max_tokens=300)
 
-    reply = f"Logged for {today}:\n{update_text}\n\nStreak: {stats['streak_days']} days | Total updates: {stats['total_updates']}\n\n{reflection}"
+    streak_msg = get_streak_message(stats)
+    reply = f"Logged for {today}:\n{update_text}\n\n{streak_msg}\nTotal updates: {stats['total_updates']}\n\n{reflection}"
     print(f"\n{reply}")
     send_telegram(reply)
     log_entry(f"[UPDATE] {update_text}\n[REFLECTION] {reflection}")
@@ -680,6 +806,8 @@ def cmd_status(args):
     milestones_done = sum(1 for m in state.get("milestones", []) if m.get("done"))
     milestones_total = len(state.get("milestones", []))
 
+    streak_info = f"{stats.get('streak_days', 0)} days (best: {stats.get('best_streak', 0)})"
+
     print(f"""
 +------------------------------------------------------+
 |  ARBITER -- THESIS STATUS                            |
@@ -692,28 +820,60 @@ def cmd_status(args):
 +------------------------------------------------------+
 |  WORK STATS                                          |
 |  Total updates: {str(stats.get('total_updates', 0)):<36} |
-|  Current streak: {str(stats.get('streak_days', 0)) + ' days':<36} |
+|  Current streak: {streak_info:<35} |
 |  Papers tracked: {str(papers_total):<35} |
 |  Papers read: {str(papers_read):<38} |
 |  Milestones: {milestones_done}/{milestones_total} completed{' '*(33-len(f'{milestones_done}/{milestones_total} completed'))} |
 +------------------------------------------------------+
 """)
 
+    # Chapter progress
+    chapters = state.get("chapters", {})
+    if chapters:
+        print("CHAPTER PROGRESS")
+        overall_pct = 0
+        for name, ch in chapters.items():
+            pct = ch.get("completion", 0)
+            overall_pct += pct
+            bar_len = 20
+            filled = int(bar_len * pct / 100)
+            bar = "#" * filled + "-" * (bar_len - filled)
+            print(f"  {name:<16} [{bar}] {pct:>3}%")
+        if chapters:
+            avg = overall_pct / len(chapters)
+            print(f"  {'Overall':<16}                        {avg:.0f}%")
+        print()
+
     upcoming = get_upcoming_milestones(state, days_ahead=30)
     if upcoming:
-        print("Upcoming milestones:")
+        print("UPCOMING MILESTONES")
         for m in upcoming:
             status_icon = "!!" if m["days_left"] <= 3 else "--"
             if m["days_left"] < 0:
-                print(f"  {status_icon} {m['name']} — OVERDUE by {abs(m['days_left'])} days")
+                print(f"  {status_icon} {m['name']} -- OVERDUE by {abs(m['days_left'])} days")
             elif m["days_left"] == 0:
-                print(f"  {status_icon} {m['name']} — TODAY")
+                print(f"  {status_icon} {m['name']} -- TODAY")
             else:
-                print(f"  {status_icon} {m['name']} — in {m['days_left']} days ({m['date']})")
+                print(f"  {status_icon} {m['name']} -- in {m['days_left']} days ({m['date']})")
         print()
 
+    # Open advisor action items
+    actions = [a for a in state.get("advisor_actions", []) if not a.get("done")]
+    if actions:
+        print("OPEN ADVISOR ACTIONS")
+        for a in actions:
+            days_left = (datetime.strptime(a["deadline"], "%Y-%m-%d") - datetime.now()).days
+            urgency = "!!" if days_left <= 3 else "--"
+            print(f"  {urgency} {a['action']} (due: {a['deadline']}, {days_left}d left)")
+        print()
+
+    # Cost summary
+    cost_log = state.get("cost_log", {})
+    if cost_log.get("estimated_cost_usd", 0) > 0:
+        print(f"API COSTS: ${cost_log['estimated_cost_usd']:.4f} total | {cost_log.get('total_input_tokens', 0)} in / {cost_log.get('total_output_tokens', 0)} out")
+
     if _cost_this_session["calls"] > 0:
-        print(f"Session API calls: {_cost_this_session['calls']} | Tokens: {_cost_this_session['input_tokens']} in / {_cost_this_session['output_tokens']} out")
+        print(f"Session: {_cost_this_session['calls']} calls | {_cost_this_session['input_tokens']} in / {_cost_this_session['output_tokens']} out")
 
 
 def cmd_weekly(args):
@@ -1199,11 +1359,701 @@ Keep it professional but concise — fits on one page."""
 
 
 # ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — CHAPTERS                                              ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_chapter_list(args):
+    state = load_state()
+    chapters = state.get("chapters", {})
+
+    if not chapters:
+        print("No chapters defined.")
+        return
+
+    print("CHAPTER PROGRESS\n")
+    overall_pct = 0
+    for name, ch in chapters.items():
+        pct = ch.get("completion", 0)
+        overall_pct += pct
+        bar_len = 25
+        filled = int(bar_len * pct / 100)
+        bar = "#" * filled + "-" * (bar_len - filled)
+        target = ch.get("target_words", 0)
+        updated = ch.get("last_updated") or "never"
+        print(f"  {name:<16} [{bar}] {pct:>3}%  (target: {target} words, updated: {updated})")
+
+    if chapters:
+        avg = overall_pct / len(chapters)
+        print(f"\n  Overall thesis completion: {avg:.0f}%")
+
+
+def cmd_chapter_set(args):
+    name = args.name
+    pct = max(0, min(100, args.percent))
+    state = load_state()
+    chapters = state.get("chapters", {})
+
+    matched = None
+    for ch_name in chapters:
+        if ch_name.lower() == name.lower() or name.lower() in ch_name.lower():
+            matched = ch_name
+            break
+
+    if not matched:
+        print(f"No chapter matching '{name}'. Available chapters:")
+        for ch_name in chapters:
+            print(f"  - {ch_name}")
+        return
+
+    chapters[matched]["completion"] = pct
+    chapters[matched]["last_updated"] = datetime.now().strftime("%Y-%m-%d")
+    save_state(state)
+
+    bar_len = 25
+    filled = int(bar_len * pct / 100)
+    bar = "#" * filled + "-" * (bar_len - filled)
+    print(f"Updated: {matched} [{bar}] {pct}%")
+
+
+def cmd_chapter_add(args):
+    state = load_state()
+    name = args.name
+    target = args.target_words if hasattr(args, "target_words") else 3000
+    chapters = state.get("chapters", {})
+
+    if name in chapters:
+        print(f"Chapter '{name}' already exists.")
+        return
+
+    chapters[name] = {"target_words": target, "completion": 0, "last_updated": None}
+    save_state(state)
+    print(f"Added chapter: {name} (target: {target} words)")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — ADVISOR MEETING NOTES                                ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_meeting_log(args):
+    action = args.action_text
+    deadline_str = args.deadline
+    try:
+        datetime.strptime(deadline_str, "%Y-%m-%d")
+    except ValueError:
+        print(f"Invalid date format: {deadline_str}. Use YYYY-MM-DD.")
+        return
+
+    state = load_state()
+    state["advisor_actions"].append({
+        "action": action,
+        "deadline": deadline_str,
+        "logged": datetime.now().strftime("%Y-%m-%d"),
+        "done": False,
+    })
+    save_state(state)
+    print(f"Logged advisor action: {action} (due: {deadline_str})")
+
+
+def cmd_meeting_actions(args):
+    state = load_state()
+    actions = state.get("advisor_actions", [])
+    open_actions = [a for a in actions if not a.get("done")]
+    done_actions = [a for a in actions if a.get("done")]
+
+    if not actions:
+        print("No advisor actions logged. Use: meeting log \"action\" \"YYYY-MM-DD\"")
+        return
+
+    if open_actions:
+        print("OPEN ACTION ITEMS\n")
+        for a in open_actions:
+            days_left = (datetime.strptime(a["deadline"], "%Y-%m-%d") - datetime.now()).days
+            urgency = "!!" if days_left <= 3 else ("--" if days_left > 0 else "XX")
+            print(f"  {urgency} {a['action']}")
+            print(f"     Due: {a['deadline']} ({days_left}d left) | Logged: {a['logged']}")
+        print()
+
+    if done_actions:
+        print(f"COMPLETED ({len(done_actions)})")
+        for a in done_actions:
+            print(f"  [DONE] {a['action']}")
+
+
+def cmd_meeting_done(args):
+    search = args.action_text.lower()
+    state = load_state()
+
+    found = False
+    for a in state.get("advisor_actions", []):
+        if not a.get("done") and (search in a["action"].lower()):
+            a["done"] = True
+            found = True
+            print(f"Completed: {a['action']}")
+            break
+
+    if not found:
+        print(f"No open action matching '{args.action_text}'.")
+        open_actions = [a for a in state.get("advisor_actions", []) if not a.get("done")]
+        if open_actions:
+            print("Open actions:")
+            for a in open_actions:
+                print(f"  - {a['action']}")
+        return
+
+    save_state(state)
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — BURNDOWN & RISK ALERTS                                ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_burndown(args):
+    state = load_state()
+    deadline_info = get_deadline_info(state)
+    stats = state.get("work_stats", {})
+    chapters = state.get("chapters", {})
+    milestones = [m for m in state.get("milestones", []) if not m.get("done")]
+
+    overall_completion = 0
+    if chapters:
+        overall_completion = sum(ch.get("completion", 0) for ch in chapters.values()) / len(chapters)
+
+    total_updates = stats.get("total_updates", 0)
+    first_update = None
+    if LOG_FILE.exists():
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"\[(\d{4}-\d{2}-\d{2})", line)
+                if m:
+                    first_update = m.group(1)
+                    break
+
+    weeks_active = 1
+    if first_update:
+        start = datetime.strptime(first_update, "%Y-%m-%d")
+        weeks_active = max(1, (datetime.now() - start).days / 7)
+
+    updates_per_week = total_updates / weeks_active
+
+    print("BURNDOWN & RISK ANALYSIS\n")
+    print(f"Overall thesis completion: {overall_completion:.0f}%")
+    print(f"Updates per week (avg): {updates_per_week:.1f}")
+    print(f"Days remaining: {deadline_info['days_remaining']}")
+    print(f"Weeks remaining: {deadline_info['weeks_remaining']}")
+    print()
+
+    remaining_pct = 100 - overall_completion
+    weeks_left = deadline_info["weeks_remaining"]
+    if weeks_left > 0 and updates_per_week > 0:
+        projected_weeks_to_finish = remaining_pct / (overall_completion / max(weeks_active, 1)) if overall_completion > 0 else float("inf")
+    else:
+        projected_weeks_to_finish = float("inf")
+
+    print("MILESTONE RISK ASSESSMENT")
+    for ms in milestones:
+        try:
+            ms_date = datetime.strptime(ms["date"], "%Y-%m-%d")
+            ms_days = (ms_date - datetime.now()).days
+        except (ValueError, KeyError):
+            continue
+
+        if ms_days < 0:
+            risk = "RED -- OVERDUE"
+        elif ms_days <= 7 and overall_completion < 50:
+            risk = "RED -- at risk, low completion"
+        elif ms_days <= 14:
+            risk = "YELLOW -- approaching fast"
+        else:
+            risk = "GREEN -- on track"
+
+        print(f"  {ms['name']} ({ms['date']}): {risk}")
+
+    # Chapter-specific velocity
+    print("\nCHAPTER VELOCITY")
+    for name, ch in chapters.items():
+        pct = ch.get("completion", 0)
+        if pct >= 100:
+            print(f"  {name:<16} DONE")
+        elif pct > 0:
+            print(f"  {name:<16} {pct}% complete")
+        else:
+            print(f"  {name:<16} NOT STARTED")
+
+    # Claude analysis
+    context = f"""Overall: {overall_completion:.0f}% complete, {deadline_info['weeks_remaining']} weeks left.
+Updates/week: {updates_per_week:.1f}. Streak: {stats.get('streak_days', 0)} days.
+Chapters: {json.dumps({n: c.get('completion', 0) for n, c in chapters.items()})}
+Milestones remaining: {json.dumps([{'name': m['name'], 'date': m['date']} for m in milestones])}"""
+
+    system_prompt = """You are Arbiter. Analyze the thesis progress and give a 3-4 sentence honest assessment.
+Are they on track? What's the biggest risk? What should they do THIS WEEK to stay on pace?
+Be specific and direct."""
+
+    analysis = call_claude(system_prompt, context, max_tokens=400)
+    print(f"\nASSESSMENT\n{analysis}")
+    send_telegram(f"BURNDOWN ANALYSIS\n\nOverall: {overall_completion:.0f}%\nWeeks left: {deadline_info['weeks_remaining']}\n\n{analysis}")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — COSTS                                                 ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_costs(args):
+    state = load_state()
+    cost_log = state.get("cost_log", {})
+
+    total_in = cost_log.get("total_input_tokens", 0)
+    total_out = cost_log.get("total_output_tokens", 0)
+    total_cost = cost_log.get("estimated_cost_usd", 0)
+    by_model = cost_log.get("by_model", {})
+
+    print("API COST BREAKDOWN\n")
+    print(f"Total estimated cost: ${total_cost:.4f}")
+    print(f"Total tokens: {total_in:,} input / {total_out:,} output")
+    print()
+
+    if by_model:
+        print("BY MODEL")
+        for model, toks in by_model.items():
+            model_short = model.split("-")[1] if "-" in model else model
+            pricing = PRICING_PER_MTOK.get(model, {"input": 3.0, "output": 15.0})
+            model_cost = (toks["input"] / 1_000_000) * pricing["input"] + (toks["output"] / 1_000_000) * pricing["output"]
+            print(f"  {model_short:<10} ${model_cost:.4f}  ({toks['input']:,} in / {toks['output']:,} out)")
+        print()
+
+    # Projected monthly cost
+    first_update = None
+    stats = state.get("work_stats", {})
+    if LOG_FILE.exists():
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"\[(\d{4}-\d{2}-\d{2})", line)
+                if m:
+                    first_update = m.group(1)
+                    break
+    if first_update and total_cost > 0:
+        days_active = max(1, (datetime.now() - datetime.strptime(first_update, "%Y-%m-%d")).days)
+        monthly_projection = (total_cost / days_active) * 30
+        print(f"Projected monthly: ${monthly_projection:.2f} (based on {days_active} days of usage)")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — LITERATURE GAP ANALYSIS                               ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_research_gaps(args):
+    bib = load_bibliography()
+    status = read_status()
+    papers = bib.get("papers", [])
+
+    papers_summary = ""
+    for p in papers:
+        papers_summary += f"- {p['title']} ({p.get('authors', '')}, {p.get('year', '')})\n"
+        if p.get("relevance"):
+            papers_summary += f"  Relevance: {p['relevance']}\n"
+
+    if not papers:
+        papers_summary = "[No papers in bibliography yet.]"
+
+    system_prompt = """You are Arbiter, a research advisor for a Master's thesis on:
+"Design and Prototype-Based Evaluation of an Agnostic Data Layer for Industrial Metaverse Applications"
+
+Core argument: Configuration-driven onboarding rather than pipeline modification.
+Technology stack: NVIDIA Isaac Sim / Omniverse, Azure ADX/Synapse/ADLS/ADF, KQL, PySpark, OpenUSD.
+
+Analyze the student's existing bibliography and identify 3-5 GAPS — topics or areas that are NOT yet
+covered but SHOULD be for a comprehensive thesis. For each gap:
+1. Name the missing topic area
+2. Explain why it's important for this thesis (1-2 sentences)
+3. Suggest a specific search query to find papers on this topic
+
+Output format:
+GAP 1: [Topic]
+Why: [Explanation]
+Search: [Query]
+
+Be specific to this thesis, not generic."""
+
+    user_message = f"Current bibliography ({len(papers)} papers):\n{papers_summary}\n\nThesis context:\n{status}"
+
+    print(f"Analyzing bibliography for gaps ({len(papers)} papers tracked)...")
+    analysis = call_claude(system_prompt, user_message, model=MODEL_SONNET, max_tokens=2000)
+    print(f"\nLITERATURE GAP ANALYSIS\n\n{analysis}\n")
+
+    # Extract search queries and auto-search
+    queries = re.findall(r'Search:\s*["\']?(.+?)["\']?\s*$', analysis, re.MULTILINE)
+    if queries:
+        print(f"\nAuto-searching {len(queries)} gap queries...\n")
+        total_added = 0
+        for query in queries[:3]:
+            print(f"--- Searching: {query}")
+            found = search_papers(query.strip(), limit=5)
+            existing_titles = {p["title"].lower() for p in bib.get("papers", [])}
+            for p in found:
+                if p["title"].lower() not in existing_titles:
+                    key_base = p["authors"].split(",")[0].strip().split()[-1].lower() if p["authors"] else "unknown"
+                    paper_id = f"{key_base}{p['year'] or ''}"
+                    existing_ids = {pp["id"] for pp in bib["papers"]}
+                    while paper_id in existing_ids:
+                        paper_id += "b"
+                    bib["papers"].append({
+                        "id": paper_id, "title": p["title"], "authors": p["authors"],
+                        "year": p["year"], "venue": p["venue"], "bibtex": "",
+                        "status": "to-read", "relevance": f"Gap fill: {query}",
+                        "notes": "", "url": p["url"], "doi": p.get("doi", ""),
+                        "added": datetime.now().strftime("%Y-%m-%d"),
+                    })
+                    existing_ids.add(paper_id)
+                    existing_titles.add(p["title"].lower())
+                    total_added += 1
+                    notion_push_paper(p)
+            time.sleep(1)
+
+        if total_added > 0:
+            save_bibliography(bib)
+            state = load_state()
+            state["work_stats"]["papers_tracked"] = len(bib["papers"])
+            save_state(state)
+            print(f"\n{total_added} new papers added to bibliography from gap analysis.")
+
+    full_msg = f"LITERATURE GAP ANALYSIS\n\n{analysis}"
+    send_telegram(full_msg)
+    log_entry(f"[RESEARCH GAPS]\n{analysis}")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — RESEARCH MONITOR (WATCHLIST)                          ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_watch_list(args):
+    state = load_state()
+    monitor = state.get("research_monitor", {})
+    topics = monitor.get("topics", [])
+    last_run = monitor.get("last_run") or "never"
+
+    if not topics:
+        print("No watched topics. Use: watch add \"topic\"")
+        return
+
+    print(f"RESEARCH WATCHLIST (last run: {last_run})\n")
+    for i, topic in enumerate(topics, 1):
+        print(f"  {i}. {topic}")
+    print(f"\n{len(monitor.get('seen_ids', []))} papers seen so far.")
+
+
+def cmd_watch_add(args):
+    topic = " ".join(args.topic)
+    state = load_state()
+    monitor = state.setdefault("research_monitor", {"topics": [], "seen_ids": [], "last_run": None})
+
+    if topic in monitor["topics"]:
+        print(f"Already watching: {topic}")
+        return
+
+    monitor["topics"].append(topic)
+    save_state(state)
+    print(f"Added to watchlist: {topic}")
+
+
+def cmd_watch_remove(args):
+    topic = " ".join(args.topic)
+    state = load_state()
+    monitor = state.get("research_monitor", {})
+    topics = monitor.get("topics", [])
+
+    matched = None
+    for t in topics:
+        if topic.lower() in t.lower():
+            matched = t
+            break
+
+    if not matched:
+        print(f"No topic matching '{topic}' in watchlist.")
+        return
+
+    topics.remove(matched)
+    save_state(state)
+    print(f"Removed from watchlist: {matched}")
+
+
+def cmd_watch_run(args):
+    state = load_state()
+    monitor = state.get("research_monitor", {})
+    topics = monitor.get("topics", [])
+    seen_ids = set(monitor.get("seen_ids", []))
+
+    if not topics:
+        print("No watched topics. Use: watch add \"topic\"")
+        return
+
+    bib = load_bibliography()
+    existing_titles = {p["title"].lower() for p in bib.get("papers", [])}
+    all_new = []
+
+    print(f"Running {len(topics)} watched searches...\n")
+    for topic in topics:
+        print(f"  Searching: {topic}")
+        found = search_papers(topic, limit=8)
+        new_papers = []
+        for p in found:
+            title_key = p["title"].lower().strip()
+            if title_key not in existing_titles and title_key not in seen_ids:
+                new_papers.append(p)
+                seen_ids.add(title_key)
+                existing_titles.add(title_key)
+        if new_papers:
+            all_new.extend([(topic, p) for p in new_papers])
+        print(f"    Found {len(new_papers)} new papers")
+        time.sleep(1)
+
+    monitor["seen_ids"] = list(seen_ids)
+    monitor["last_run"] = datetime.now().strftime("%Y-%m-%d")
+    save_state(state)
+
+    if not all_new:
+        msg = "RESEARCH MONITOR: No new papers found this run."
+        print(msg)
+        send_telegram(msg)
+        return
+
+    # Claude analysis of new papers
+    papers_text = ""
+    for topic, p in all_new[:15]:
+        papers_text += f"[Topic: {topic}] {p['title']} ({p['authors']}, {p['year']})\n"
+        if p.get("abstract"):
+            papers_text += f"  Abstract: {p['abstract'][:200]}\n"
+        papers_text += f"  URL: {p['url']}\n\n"
+
+    system_prompt = """You are Arbiter. New papers were found from the research watchlist.
+Pick the TOP 5 most relevant for a thesis on:
+"Design and Prototype-Based Evaluation of an Agnostic Data Layer for Industrial Metaverse Applications"
+For each, give: title, why relevant (1-2 sentences), and URL. Be brief."""
+
+    analysis = call_claude(system_prompt, papers_text, model=MODEL_SONNET, max_tokens=1500)
+
+    # Add new papers to bibliography
+    added = 0
+    for _, p in all_new:
+        key_base = p["authors"].split(",")[0].strip().split()[-1].lower() if p["authors"] else "unknown"
+        paper_id = f"{key_base}{p['year'] or ''}"
+        existing_ids = {pp["id"] for pp in bib["papers"]}
+        while paper_id in existing_ids:
+            paper_id += "b"
+        bib["papers"].append({
+            "id": paper_id, "title": p["title"], "authors": p["authors"],
+            "year": p["year"], "venue": p["venue"], "bibtex": "",
+            "status": "to-read", "relevance": "", "notes": "Found by watchlist",
+            "url": p["url"], "doi": p.get("doi", ""),
+            "added": datetime.now().strftime("%Y-%m-%d"),
+        })
+        existing_ids.add(paper_id)
+        added += 1
+        notion_push_paper(p)
+
+    if added:
+        save_bibliography(bib)
+        state = load_state()
+        state["work_stats"]["papers_tracked"] = len(bib["papers"])
+        save_state(state)
+
+    msg = f"RESEARCH MONITOR REPORT\n\n{len(all_new)} new papers found across {len(topics)} topics.\n{added} added to bibliography.\n\n{analysis}"
+    print(msg)
+    send_telegram(msg)
+    log_entry(f"[WATCH RUN]\n{msg}")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — NOTION SYNC                                          ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_sync(args):
+    """Pull paper statuses from Notion back to local bibliography."""
+    if not NOTION_TOKEN:
+        print("NOTION_TOKEN not set. Cannot sync.")
+        return
+
+    print("Syncing from Notion Literature Scout...")
+
+    result = notion_api(f"databases/{NOTION_LITERATURE_DB}/query", {
+        "page_size": 100,
+    })
+
+    if not result:
+        print("Failed to query Notion database.")
+        return
+
+    notion_papers = {}
+    for page in result.get("results", []):
+        props = page.get("properties", {})
+        title_prop = props.get("Title", {}).get("title", [])
+        title = title_prop[0]["plain_text"] if title_prop else ""
+        status_prop = props.get("Status", {}).get("select")
+        status = status_prop.get("name", "") if status_prop else ""
+        if title:
+            notion_papers[title.lower().strip()] = status
+
+    bib = load_bibliography()
+    status_map = {
+        "Unread": "to-read",
+        "Skimmed": "to-read",
+        "Read": "read",
+        "Cited": "cited",
+        "Rejected": "to-find",
+    }
+
+    changes = 0
+    for paper in bib.get("papers", []):
+        title_key = paper["title"].lower().strip()
+        if title_key in notion_papers:
+            notion_status = notion_papers[title_key]
+            local_status = paper.get("status", "")
+            mapped = status_map.get(notion_status, local_status)
+            if mapped != local_status:
+                print(f"  Updated: {paper['title'][:50]}... ({local_status} -> {mapped})")
+                paper["status"] = mapped
+                changes += 1
+
+    if changes:
+        save_bibliography(bib)
+        state = load_state()
+        state["work_stats"]["papers_read"] = sum(1 for p in bib["papers"] if p.get("status") == "read")
+        save_state(state)
+        print(f"\n{changes} paper(s) updated from Notion.")
+    else:
+        print("Everything in sync. No changes needed.")
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  COMMANDS — WEEKLY DIGEST                                         ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+def cmd_digest(args):
+    state = load_state()
+    deadline = get_deadline_info(state)
+    stats = state.get("work_stats", {})
+    chapters = state.get("chapters", {})
+    bib = load_bibliography()
+
+    # Count log entries from this week
+    week_updates = 0
+    week_start = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    if LOG_FILE.exists():
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"\[(\d{4}-\d{2}-\d{2})", line)
+                if m and m.group(1) >= week_start:
+                    week_updates += 1
+
+    # Papers added this week
+    papers_this_week = sum(
+        1 for p in bib.get("papers", [])
+        if p.get("added", "") >= week_start
+    )
+
+    overall_pct = 0
+    if chapters:
+        overall_pct = sum(ch.get("completion", 0) for ch in chapters.values()) / len(chapters)
+
+    # Open advisor actions
+    open_actions = sum(1 for a in state.get("advisor_actions", []) if not a.get("done"))
+
+    # Cost this week (approximate — we don't track per-day costs)
+    cost = state.get("cost_log", {}).get("estimated_cost_usd", 0)
+
+    chapter_summary = ""
+    for name, ch in chapters.items():
+        pct = ch.get("completion", 0)
+        chapter_summary += f"  {name}: {pct}%\n"
+
+    digest_text = f"""WEEKLY DIGEST -- {datetime.now().strftime('%d %B %Y')}
+
+PROGRESS
+  Phase: {deadline['phase_label']}
+  Urgency: {deadline['urgency']}
+  Days remaining: {deadline['days_remaining']}
+
+THIS WEEK
+  Log entries: {week_updates}
+  Papers added: {papers_this_week}
+  Current streak: {stats.get('streak_days', 0)} days (best: {stats.get('best_streak', 0)})
+  Total updates: {stats.get('total_updates', 0)}
+
+THESIS COMPLETION: {overall_pct:.0f}%
+{chapter_summary}
+BIBLIOGRAPHY: {len(bib.get('papers', []))} papers tracked | {sum(1 for p in bib.get('papers', []) if p.get('status') == 'read')} read
+OPEN ADVISOR ACTIONS: {open_actions}
+API COST (cumulative): ${cost:.4f}"""
+
+    system_prompt = """You are Arbiter. Generate a 3-4 sentence weekly reflection.
+What went well? What needs attention next week? One specific suggestion.
+Be direct and honest."""
+
+    reflection = call_claude(system_prompt, digest_text, max_tokens=400)
+
+    full_msg = f"{digest_text}\n\nWEEKLY REFLECTION\n{reflection}"
+    print(full_msg)
+    send_telegram(full_msg)
+    log_entry(f"[DIGEST]\n{full_msg}")
+
+    phase_map = {
+        "pre-registration": "Pre-Registration",
+        "early-writing": "Phase 1: Foundation",
+        "deep-writing": "Phase 3: Implementation",
+        "crunch": "Phase 5: Polish",
+    }
+    notion_push_daily_log(
+        f"Weekly digest: {week_updates} updates, {papers_this_week} papers, {overall_pct:.0f}% complete",
+        phase_map.get(deadline["phase"], "Pre-Registration"),
+        deadline["days_remaining"],
+    )
+
+
+# ╔══════════════════════════════════════════════════════════════════╗
 # ║  COMMANDS — TELEGRAM INBOX                                       ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
+def handle_telegram_command(command_text):
+    """Process a Telegram /command and return response text."""
+    parts = command_text.strip().split(None, 1)
+    cmd = parts[0].lower().lstrip("/")
+    arg = parts[1] if len(parts) > 1 else ""
+
+    import io
+    old_stdout = sys.stdout
+    sys.stdout = buffer = io.StringIO()
+
+    try:
+        if cmd == "status":
+            cmd_status(argparse.Namespace())
+        elif cmd == "papers":
+            cmd_papers(argparse.Namespace(status=None))
+        elif cmd == "milestones":
+            cmd_milestones(argparse.Namespace())
+        elif cmd in ("chapter", "chapters"):
+            cmd_chapter_list(argparse.Namespace())
+        elif cmd == "costs":
+            cmd_costs(argparse.Namespace())
+        elif cmd == "burndown":
+            cmd_burndown(argparse.Namespace())
+        elif cmd == "research" and arg:
+            cmd_research(argparse.Namespace(topic=arg.split()))
+        elif cmd == "help":
+            return ("Available commands:\n/status - Dashboard\n/papers - Bibliography\n"
+                    "/milestones - Milestone table\n/chapters - Chapter progress\n"
+                    "/costs - API costs\n/burndown - Risk analysis\n"
+                    "/research [topic] - Search papers\n"
+                    "Or just send text for a progress update.")
+        else:
+            return None
+    finally:
+        sys.stdout = old_stdout
+
+    output = buffer.getvalue().strip()
+    return output if output else None
+
+
 def cmd_check_telegram(args):
-    """Check Telegram for new messages and process them as updates."""
+    """Check Telegram for new messages and process them as updates or commands."""
     state = load_state()
     last_offset = state.get("telegram_offset")
 
@@ -1214,6 +2064,7 @@ def cmd_check_telegram(args):
         return
 
     messages = []
+    commands = []
     new_offset = last_offset
 
     for update in updates:
@@ -1222,30 +2073,37 @@ def cmd_check_telegram(args):
         chat_id = str(msg.get("chat", {}).get("id", ""))
         text = msg.get("text", "")
 
-        # Only process messages from the configured chat
         if chat_id != TELEGRAM_CHAT_ID:
             new_offset = update_id + 1
             continue
 
-        # Skip bot commands that aren't updates
         if text.startswith("/"):
-            new_offset = update_id + 1
-            continue
-
-        if text.strip():
+            commands.append(text.strip())
+        elif text.strip():
             messages.append(text.strip())
 
         new_offset = update_id + 1
 
-    # Save new offset so we don't reprocess these messages
     state["telegram_offset"] = new_offset
     save_state(state)
 
+    # Process commands first
+    for cmd_text in commands:
+        print(f"Processing command: {cmd_text}")
+        response = handle_telegram_command(cmd_text)
+        if response:
+            send_telegram(response)
+        else:
+            send_telegram(f"Unknown command: {cmd_text}\nSend /help for available commands.")
+
     if not messages:
-        print("No update messages found (only commands or other chats).")
+        if commands:
+            print(f"Processed {len(commands)} command(s).")
+        else:
+            print("No update messages found.")
         return
 
-    # Combine all messages into one update
+    # Process regular messages as updates
     combined = "\n- ".join(messages)
     if len(messages) > 1:
         combined_text = f"Multiple updates:\n- {combined}"
@@ -1255,35 +2113,20 @@ def cmd_check_telegram(args):
     print(f"Processing {len(messages)} message(s) from Telegram...")
     print(f"Content: {combined_text}\n")
 
-    # Process as a regular update
     today = datetime.now().strftime("%Y-%m-%d")
     timestamp = datetime.now().strftime("%H:%M")
 
     stats = state.get("work_stats", {})
     stats["total_updates"] = stats.get("total_updates", 0) + 1
+    update_streak(stats, today)
 
-    last_date = stats.get("last_update_date")
-    if last_date == today:
-        pass
-    elif last_date:
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        if last_date == yesterday:
-            stats["streak_days"] = stats.get("streak_days", 0) + 1
-        else:
-            stats["streak_days"] = 1
-    else:
-        stats["streak_days"] = 1
-
-    stats["last_update_date"] = today
     state["work_stats"] = stats
     save_state(state)
 
-    # Append to thesis_status.md
     entry = f"\n### {today}\n- [{timestamp}] {combined_text}\n"
     with open(STATUS_FILE, "a", encoding="utf-8") as f:
         f.write(entry)
 
-    # Get Claude's reflection
     deadline = get_deadline_info(state)
     system_prompt = """You are Arbiter, a thesis advisor. The student sent you their progress update via Telegram.
 Give a 2-3 sentence response: acknowledge what was done, and suggest what to prioritize next.
@@ -1293,12 +2136,12 @@ Be brief and encouraging."""
 
     reflection = call_claude(system_prompt, user_message, max_tokens=300)
 
-    reply = f"Got your update!\n\n{combined_text}\n\nStreak: {stats['streak_days']} days | Updates: {stats['total_updates']}\n\n{reflection}"
+    streak_msg = get_streak_message(stats)
+    reply = f"Got your update!\n\n{combined_text}\n\n{streak_msg}\nUpdates: {stats['total_updates']}\n\n{reflection}"
     print(reply)
     send_telegram(reply)
     log_entry(f"[TELEGRAM UPDATE] {combined_text}\n[REFLECTION] {reflection}")
 
-    deadline = get_deadline_info(state)
     phase_map = {
         "pre-registration": "Pre-Registration",
         "early-writing": "Phase 1: Foundation",
@@ -1319,7 +2162,7 @@ Be brief and encouraging."""
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="arbiter",
-        description="Arbiter — Thesis Agent for work tracking, literature finding, and deadline management.",
+        description="Arbiter — Thesis Agent v2 for work tracking, literature finding, and deadline management.",
     )
 
     sub = parser.add_subparsers(dest="command")
@@ -1333,9 +2176,20 @@ def build_parser():
     p_log = sub.add_parser("log", help="Show recent log entries")
     p_log.add_argument("-n", type=int, default=5, help="Number of entries to show")
 
+    # Chapters
+    p_chapter = sub.add_parser("chapter", help="Chapter progress tracking")
+    chapter_sub = p_chapter.add_subparsers(dest="action")
+    chapter_sub.add_parser("list", help="Show chapter progress")
+    p_ch_set = chapter_sub.add_parser("set", help="Set chapter completion %")
+    p_ch_set.add_argument("name", help="Chapter name (partial match)")
+    p_ch_set.add_argument("percent", type=int, help="Completion percentage (0-100)")
+    p_ch_add = chapter_sub.add_parser("add", help="Add a custom chapter")
+    p_ch_add.add_argument("name", help="Chapter name")
+    p_ch_add.add_argument("--target-words", type=int, default=3000, help="Target word count")
+
     # Literature
-    p_research = sub.add_parser("research", help="Research a topic")
-    p_research.add_argument("topic", nargs="+", help="Topic to research")
+    p_research = sub.add_parser("research", help="Research a topic or analyze gaps")
+    p_research.add_argument("topic", nargs="+", help="Topic to research, or 'gaps' for gap analysis")
     p_bibtex = sub.add_parser("bibtex", help="Generate and store a BibTeX entry")
     p_bibtex.add_argument("title", help="Paper title")
     p_bibtex.add_argument("authors", help="Authors (comma-separated)")
@@ -1347,6 +2201,16 @@ def build_parser():
     p_summarize.add_argument("text", nargs="+", help="Abstract or key findings text")
     p_related = sub.add_parser("related", help="Find related papers")
     p_related.add_argument("title", nargs="+", help="Paper title to find related work for")
+
+    # Research watchlist
+    p_watch = sub.add_parser("watch", help="Research topic watchlist")
+    watch_sub = p_watch.add_subparsers(dest="action")
+    watch_sub.add_parser("list", help="Show watched topics")
+    p_w_add = watch_sub.add_parser("add", help="Add a topic to watch")
+    p_w_add.add_argument("topic", nargs="+", help="Topic to watch")
+    p_w_remove = watch_sub.add_parser("remove", help="Remove a watched topic")
+    p_w_remove.add_argument("topic", nargs="+", help="Topic to remove")
+    watch_sub.add_parser("run", help="Run all watched searches")
 
     # Milestones
     sub.add_parser("milestones", help="Show all milestones with status")
@@ -1360,10 +2224,28 @@ def build_parser():
 
     # Deadline management
     sub.add_parser("remind", help="Send Telegram reminder of upcoming deadlines")
-    sub.add_parser("meeting", help="Generate advisor meeting prep")
+    sub.add_parser("burndown", help="Pace analysis and risk alerts")
+
+    # Meeting
+    p_meeting = sub.add_parser("meeting", help="Advisor meeting prep and action tracking")
+    meeting_sub = p_meeting.add_subparsers(dest="action")
+    meeting_sub.add_parser("prep", help="Generate advisor meeting prep")
+    p_mt_log = meeting_sub.add_parser("log", help="Log an advisor action item")
+    p_mt_log.add_argument("action_text", help="Action item description")
+    p_mt_log.add_argument("deadline", help="Due date (YYYY-MM-DD)")
+    meeting_sub.add_parser("actions", help="Show open action items")
+    p_mt_done = meeting_sub.add_parser("done", help="Mark an action item complete")
+    p_mt_done.add_argument("action_text", help="Action text (partial match)")
+
+    # Notion sync
+    sub.add_parser("sync", help="Bidirectional sync with Notion")
+
+    # Digest & costs
+    sub.add_parser("digest", help="Weekly digest report")
+    sub.add_parser("costs", help="API cost breakdown")
 
     # Telegram inbox
-    sub.add_parser("check-telegram", help="Check Telegram for messages and process as updates")
+    sub.add_parser("check-telegram", help="Check Telegram for messages and process as updates/commands")
 
     sub.add_parser("help", help="Show help")
 
@@ -1390,25 +2272,61 @@ def main():
         "status": cmd_status,
         "weekly": cmd_weekly,
         "log": cmd_log,
-        "research": cmd_research,
         "bibtex": cmd_bibtex,
         "papers": cmd_papers,
         "summarize": cmd_summarize,
         "related": cmd_related,
         "milestones": cmd_milestones,
         "remind": cmd_remind,
-        "meeting": cmd_meeting,
         "check-telegram": cmd_check_telegram,
+        "sync": cmd_sync,
+        "burndown": cmd_burndown,
+        "digest": cmd_digest,
+        "costs": cmd_costs,
         "help": lambda a: parser.print_help(),
     }
 
-    if args.command == "milestone":
+    # Handle subcommand groups
+    if args.command == "research":
+        topic = " ".join(args.topic)
+        if topic.lower() == "gaps":
+            cmd_research_gaps(args)
+        else:
+            cmd_research(args)
+    elif args.command == "milestone":
         if args.action == "add":
             cmd_milestone_add(args)
         elif args.action == "done":
             cmd_milestone_done(args)
         else:
             parser.parse_args(["milestone", "--help"])
+    elif args.command == "chapter":
+        if args.action == "list" or args.action is None:
+            cmd_chapter_list(args)
+        elif args.action == "set":
+            cmd_chapter_set(args)
+        elif args.action == "add":
+            cmd_chapter_add(args)
+        else:
+            parser.parse_args(["chapter", "--help"])
+    elif args.command == "meeting":
+        if args.action == "log":
+            cmd_meeting_log(args)
+        elif args.action == "actions":
+            cmd_meeting_actions(args)
+        elif args.action == "done":
+            cmd_meeting_done(args)
+        else:
+            cmd_meeting(args)
+    elif args.command == "watch":
+        if args.action == "add":
+            cmd_watch_add(args)
+        elif args.action == "remove":
+            cmd_watch_remove(args)
+        elif args.action == "run":
+            cmd_watch_run(args)
+        else:
+            cmd_watch_list(args)
     elif args.command in dispatch:
         dispatch[args.command](args)
     else:

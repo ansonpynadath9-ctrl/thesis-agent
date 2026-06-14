@@ -45,6 +45,55 @@
     "streak_days": 0,
     "last_update_date": null,
     "papers_tracked": 0,
-    "papers_read": 0
+    "papers_read": 0,
+    "best_streak": 0,
+    "streak_breaks": 0
+  },
+  "chapters": {
+    "Introduction": {
+      "target_words": 3000,
+      "completion": 0,
+      "last_updated": null
+    },
+    "Related Work": {
+      "target_words": 8000,
+      "completion": 0,
+      "last_updated": null
+    },
+    "Methodology": {
+      "target_words": 4000,
+      "completion": 0,
+      "last_updated": null
+    },
+    "Implementation": {
+      "target_words": 6000,
+      "completion": 0,
+      "last_updated": null
+    },
+    "Evaluation": {
+      "target_words": 5000,
+      "completion": 0,
+      "last_updated": null
+    },
+    "Conclusion": {
+      "target_words": 2000,
+      "completion": 0,
+      "last_updated": null
+    }
+  },
+  "advisor_actions": [],
+  "research_monitor": {
+    "topics": [
+      "Asset Administration Shell data integration",
+      "OpenUSD industrial digital twin"
+    ],
+    "seen_ids": [],
+    "last_run": null
+  },
+  "cost_log": {
+    "total_input_tokens": 0,
+    "total_output_tokens": 0,
+    "by_model": {},
+    "estimated_cost_usd": 0.0
   }
 }
