@@ -44,7 +44,7 @@
     "total_updates": 0,
     "streak_days": 0,
     "last_update_date": null,
-    "papers_tracked": 0,
+    "papers_tracked": 15,
     "papers_read": 0,
     "best_streak": 0,
     "streak_breaks": 0
@@ -91,14 +91,18 @@
     "last_run": null
   },
   "cost_log": {
-    "total_input_tokens": 979,
-    "total_output_tokens": 752,
+    "total_input_tokens": 1837,
+    "total_output_tokens": 1524,
     "by_model": {
       "claude-haiku-4-5-20251001": {
         "input": 979,
         "output": 752
+      },
+      "claude-sonnet-4-6": {
+        "input": 858,
+        "output": 772
       }
     },
-    "estimated_cost_usd": 0.0038
+    "estimated_cost_usd": 0.0179
   }
 }
