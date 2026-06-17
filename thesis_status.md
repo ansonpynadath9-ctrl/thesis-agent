@@ -57,3 +57,7 @@
 <!-- - What I did today -->
 <!-- - Any blockers or decisions made -->
 <!-- - What I plan to do tomorrow -->
+
+### 2026-06-17
+- [20:06] I did the prototype like created the metadata query table and connected to Issac sim through extension 
+Need to align it properly for the schema
