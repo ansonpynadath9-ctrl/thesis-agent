@@ -61,3 +61,6 @@
 ### 2026-06-17
 - [20:06] I did the prototype like created the metadata query table and connected to Issac sim through extension 
 Need to align it properly for the schema
+
+### 2026-06-18
+- [20:18] I moved the metadata database to dedicated server as supervisor suggested. Also scheduled meeting with professor next Wednesday 24 June.
