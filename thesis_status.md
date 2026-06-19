@@ -64,3 +64,6 @@ Need to align it properly for the schema
 
 ### 2026-06-18
 - [20:18] I moved the metadata database to dedicated server as supervisor suggested. Also scheduled meeting with professor next Wednesday 24 June.
+
+### 2026-06-19
+- [19:42] Today I had the weekly meeting with supervisor and talked regarding the possible semantics modeling , thought about metadata config table and knowledge graph . Also shown him the current prototype. Looked into current nats structure. That’s it
