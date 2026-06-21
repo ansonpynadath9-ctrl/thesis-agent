@@ -44,7 +44,7 @@
     "total_updates": 3,
     "streak_days": 3,
     "last_update_date": "2026-06-19",
-    "papers_tracked": 15,
+    "papers_tracked": 27,
     "papers_read": 0,
     "best_streak": 3,
     "streak_breaks": 0
@@ -87,23 +87,36 @@
       "Asset Administration Shell data integration",
       "OpenUSD industrial digital twin"
     ],
-    "seen_ids": [],
-    "last_run": null
+    "seen_ids": [
+      "integration of the asset administration shell in engineering data management systems from conception to technical implementation and industrial application",
+      "comparison of data integration concepts for asset administration shell",
+      "byzantine-resilient sgd in high dimensions on heterogeneous data",
+      "vertical integration of energy data -an architectural evaluation of asset administration shell (aas)",
+      "integration of a digital twin for data-driven modeling of punch-bending processes using the asset administration shell",
+      "constraints on dark energy from h ii starburst galaxy apparent magnitude versus redshift data",
+      "terragen: a unified multi-task layout generation framework for remote sensing data augmentation",
+      "data encoding for byzantine-resilient distributed optimization",
+      "toward low-code industrial data integration through asset administration shell-based flow generation in node-red",
+      "asset administration shell – key-enabling technology of interoperability in industry 4.0",
+      "exploratory integration of a digital twin with a data space: case study with the asset administration shell",
+      "llm-driven semantic integration of industrial data through asset administration shell for digital twins"
+    ],
+    "last_run": "2026-06-21"
   },
   "cost_log": {
-    "total_input_tokens": 9501,
-    "total_output_tokens": 6021,
+    "total_input_tokens": 11039,
+    "total_output_tokens": 6500,
     "by_model": {
       "claude-haiku-4-5-20251001": {
         "input": 8643,
         "output": 5249
       },
       "claude-sonnet-4-6": {
-        "input": 858,
-        "output": 772
+        "input": 2396,
+        "output": 1251
       }
     },
-    "estimated_cost_usd": 0.0421
+    "estimated_cost_usd": 0.0539
   },
   "telegram_offset": 611386313
 }
