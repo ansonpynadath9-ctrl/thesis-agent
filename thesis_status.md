@@ -70,3 +70,6 @@ Need to align it properly for the schema
 
 ### 2026-06-21
 - [19:22] Off day today. Nothing much
+
+### 2026-06-23
+- [19:53] I made the sample presentation for tomorrow’s meeting with professor. Read some articles. Talked regarding architecture with supervisor
