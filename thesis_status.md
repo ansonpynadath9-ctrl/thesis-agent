@@ -76,3 +76,8 @@ Need to align it properly for the schema
 
 ### 2026-06-24
 - [19:38] Had meetinf with professor, didn't went very well . But got some inputs regarding how to do literature review and all, for the next meeting we could pinpoint to specific.task and talk about that
+
+### 2026-07-01
+- [19:45] Today I made summary of many research paper around 20 I would say 
+And arranged it properly 
+Tommorow I have a meeting with one of the data governance and architect guy
