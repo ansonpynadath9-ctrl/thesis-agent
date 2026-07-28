@@ -41,13 +41,13 @@
     }
   ],
   "work_stats": {
-    "total_updates": 7,
+    "total_updates": 8,
     "streak_days": 1,
-    "last_update_date": "2026-07-01",
+    "last_update_date": "2026-07-28",
     "papers_tracked": 35,
     "papers_read": 0,
     "best_streak": 3,
-    "streak_breaks": 3
+    "streak_breaks": 4
   },
   "chapters": {
     "Introduction": {
@@ -112,19 +112,19 @@
     "last_run": "2026-07-26"
   },
   "cost_log": {
-    "total_input_tokens": 63020,
-    "total_output_tokens": 32633,
+    "total_input_tokens": 63135,
+    "total_output_tokens": 32694,
     "by_model": {
       "claude-haiku-4-5-20251001": {
-        "input": 59470,
-        "output": 30858
+        "input": 59585,
+        "output": 30919
       },
       "claude-sonnet-4-6": {
         "input": 3550,
         "output": 1775
       }
     },
-    "estimated_cost_usd": 0.2083
+    "estimated_cost_usd": 0.2086
   },
-  "telegram_offset": 611386318
+  "telegram_offset": 611386319
 }

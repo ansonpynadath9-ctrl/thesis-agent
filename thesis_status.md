@@ -81,3 +81,6 @@ Need to align it properly for the schema
 - [19:45] Today I made summary of many research paper around 20 I would say 
 And arranged it properly 
 Tommorow I have a meeting with one of the data governance and architect guy
+
+### 2026-07-28
+- [19:15] Hey to be an update, I did my thesis registered officially on June 16
