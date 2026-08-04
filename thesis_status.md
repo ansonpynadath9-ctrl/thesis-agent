@@ -84,3 +84,6 @@ Tommorow I have a meeting with one of the data governance and architect guy
 
 ### 2026-07-28
 - [19:15] Hey to be an update, I did my thesis registered officially on June 16
+
+### 2026-08-04
+- [19:23] Hi, so I have successful ladies for my thesis and I received the confirmation from the examination and my last day to submit. My day is December 3 so keep it in mind and plan accordingly so I want to finish my work mostly by the mid of because I have to plan the presentation and all those steps in the company after that so I have to finish almost by the mid of November yeah so mostly like that so at the moment I have almost finished my literature review I made a presentation to showcase my literature review to my professor tomorrow and I also I am planning to implement this walking prototype in the assure sign ups, so I built with the bronze layer of the medallion art combining the next and now I need to build a gold silver and also prefer preferably to the serving layer
