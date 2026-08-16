@@ -503,6 +503,34 @@
       "url": "https://www.semanticscholar.org/paper/c7186bdfecece06932d78671ff977c1050bcf3b8",
       "doi": "10.36001/ijphm.2025.v16i2.4508",
       "added": "2026-08-09"
+    },
+    {
+      "id": "ahn2026",
+      "title": "X-TWINUSD: DESIGN AND ARCHITECTURE OF A DISTRIBUTED OPENUSD RUNTIME FOR INTERACTIVE DIGITAL TWIN SIMULATION",
+      "authors": "Ellioth Ahn",
+      "year": 2026,
+      "venue": "Azerbaijan Journal of High Performance Computing",
+      "bibtex": "",
+      "status": "to-read",
+      "relevance": "",
+      "notes": "Found by watchlist",
+      "url": "https://www.semanticscholar.org/paper/71b14abd53ee338d9b9cb90cd715a43fde35dd6b",
+      "doi": "10.32010/26166127.2026.03",
+      "added": "2026-08-16"
+    },
+    {
+      "id": "sayghe2025",
+      "title": "Digital Twin-Driven Intrusion Detection for Industrial SCADA: A Cyber-Physical Case Study",
+      "authors": "Ali Sayghe",
+      "year": 2025,
+      "venue": "Italian National Conference on Sensors",
+      "bibtex": "",
+      "status": "to-read",
+      "relevance": "",
+      "notes": "Found by watchlist",
+      "url": "https://www.semanticscholar.org/paper/27b9a690c34a8988ff339307365ebb165ddadc4c",
+      "doi": "10.3390/s25164963",
+      "added": "2026-08-16"
     }
   ]
 }
