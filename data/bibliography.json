@@ -531,6 +531,20 @@
       "url": "https://www.semanticscholar.org/paper/27b9a690c34a8988ff339307365ebb165ddadc4c",
       "doi": "10.3390/s25164963",
       "added": "2026-08-16"
+    },
+    {
+      "id": "ellwein2025",
+      "title": "A Container-Based Approach for Proactive Asset Administration Shell Digital Twins",
+      "authors": "Carsten Ellwein, Jing-Xi Zhang, Andreas Wortmann, Antony Ayman Alfy Meckhael",
+      "year": 2025,
+      "venue": "ACM/IEEE International Conference on Model Driven Engineering Languages and Systems",
+      "bibtex": "",
+      "status": "to-read",
+      "relevance": "",
+      "notes": "Found by watchlist",
+      "url": "https://www.semanticscholar.org/paper/72ff28c8becba9d89d51e8475080cd6466ab803c",
+      "doi": "10.1109/MODELS67397.2025.00027",
+      "added": "2026-11-15"
     }
   ]
 }

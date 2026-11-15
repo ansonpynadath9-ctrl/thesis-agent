@@ -44,7 +44,7 @@
     "total_updates": 9,
     "streak_days": 1,
     "last_update_date": "2026-08-04",
-    "papers_tracked": 38,
+    "papers_tracked": 39,
     "papers_read": 0,
     "best_streak": 3,
     "streak_breaks": 5
@@ -88,46 +88,47 @@
       "OpenUSD industrial digital twin"
     ],
     "seen_ids": [
-      "exploratory integration of a digital twin with a data space: case study with the asset administration shell",
-      "comparison of data integration concepts for asset administration shell",
-      "toward low-code industrial data integration through asset administration shell-based flow generation in node-red",
-      "vertical integration of energy data -an architectural evaluation of asset administration shell (aas)",
-      "industrial digital twin empowered soft sensing for key variables in oxidized pellet rotary kilns",
+      "byzantine-resilient sgd in high dimensions on heterogeneous data",
+      "a container-based approach for proactive asset administration shell digital twins",
       "llm-driven semantic integration of industrial data through asset administration shell for digital twins",
-      "data encoding for byzantine-resilient distributed optimization",
-      "enabling intelligent industrial automation: a review of machine learning applications with digital twin and edge ai integration",
       "real-time vision-based multiple object tracking of a production process: industrial digital twin case study",
-      "interaction with industrial digital twin using neuro-symbolic reasoning",
-      "integration of the asset administration shell in engineering data management systems from conception to technical implementation and industrial application",
-      "research on wireless sensor network access control and load balancing in the industrial digital twin scenario",
-      "digital twin-driven intrusion detection for industrial scada: a cyber-physical case study",
+      "x-twinusd: design and architecture of a distributed openusd runtime for interactive digital twin simulation",
+      "toward low-code industrial data integration through asset administration shell-based flow generation in node-red",
+      "industrial digital twin empowered soft sensing for key variables in oxidized pellet rotary kilns",
+      "enabling intelligent industrial automation: a review of machine learning applications with digital twin and edge ai integration",
+      "digital twin-based virtual factory and cyber-physical production systems, collaborative autonomous robotic and networked manufacturing technologies, and enterprise and business intelligence algorithms for industrial metaverse business intelligence algorithms for industrial metaverse",
+      "comparison of data integration concepts for asset administration shell",
       "terragen: a unified multi-task layout generation framework for remote sensing data augmentation",
       "edge-cloud collaborative calibration of industrial digital twin models",
-      "x-twinusd: design and architecture of a distributed openusd runtime for interactive digital twin simulation",
       "a cloud-edge collaborative security architecture for industrial digital twin systems",
-      "byzantine-resilient sgd in high dimensions on heterogeneous data",
-      "digital twin-based virtual factory and cyber-physical production systems, collaborative autonomous robotic and networked manufacturing technologies, and enterprise and business intelligence algorithms for industrial metaverse business intelligence algorithms for industrial metaverse",
+      "integration of a digital twin for data-driven modeling of punch-bending processes using the asset administration shell",
+      "digital twin-driven intrusion detection for industrial scada: a cyber-physical case study",
+      "research on wireless sensor network access control and load balancing in the industrial digital twin scenario",
+      "interaction with industrial digital twin using neuro-symbolic reasoning",
       "advanced mro processes in industry 4.0 with proactive asset administration shell and digital product passport",
       "constraints on dark energy from h ii starburst galaxy apparent magnitude versus redshift data",
       "asset administration shell – key-enabling technology of interoperability in industry 4.0",
-      "integration of a digital twin for data-driven modeling of punch-bending processes using the asset administration shell"
+      "vertical integration of energy data -an architectural evaluation of asset administration shell (aas)",
+      "data encoding for byzantine-resilient distributed optimization",
+      "integration of the asset administration shell in engineering data management systems from conception to technical implementation and industrial application",
+      "exploratory integration of a digital twin with a data space: case study with the asset administration shell"
     ],
-    "last_run": "2026-11-08"
+    "last_run": "2026-11-15"
   },
   "cost_log": {
-    "total_input_tokens": 241889,
-    "total_output_tokens": 113182,
+    "total_input_tokens": 242121,
+    "total_output_tokens": 113420,
     "by_model": {
       "claude-haiku-4-5-20251001": {
         "input": 237754,
         "output": 110956
       },
       "claude-sonnet-4-6": {
-        "input": 4135,
-        "output": 2226
+        "input": 4367,
+        "output": 2464
       }
     },
-    "estimated_cost_usd": 0.6798
+    "estimated_cost_usd": 0.6841
   },
   "telegram_offset": 611386321
 }
