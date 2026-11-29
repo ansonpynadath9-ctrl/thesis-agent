@@ -116,19 +116,19 @@
     "last_run": "2026-11-29"
   },
   "cost_log": {
-    "total_input_tokens": 265323,
-    "total_output_tokens": 123491,
+    "total_input_tokens": 265556,
+    "total_output_tokens": 123706,
     "by_model": {
       "claude-haiku-4-5-20251001": {
-        "input": 260956,
-        "output": 121027
+        "input": 261189,
+        "output": 121242
       },
       "claude-sonnet-4-6": {
         "input": 4367,
         "output": 2464
       }
     },
-    "estimated_cost_usd": 0.7429
+    "estimated_cost_usd": 0.744
   },
   "telegram_offset": 611386321
 }
